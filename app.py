@@ -710,10 +710,10 @@ def save_to_redis_cache(
 
         print("REDIS CACHE: SAVED")
         return True
-
+        
     except Exception as error:
-        print("REDIS CACHE WRITE ERROR:", str(error))
-        return False
+        print("REDIS CACHE WRITE ERROR:", repr(error))
+        raise
 
 # ==========================================
 # 12. SAFE DATABASE EXECUTION
