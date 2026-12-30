@@ -5,6 +5,8 @@ import uuid
 import sqlite3
 from pathlib import Path
 from typing import List
+import hashlib
+from upstash_redis import Redis
 
 import gradio as gr
 import sqlglot
@@ -14,7 +16,6 @@ from pydantic import BaseModel, Field
 from langchain.chat_models import init_chat_model
 from langchain_core.prompts import ChatPromptTemplate
 from langchain_core.runnables import RunnableBranch, RunnableLambda
-
 
 # ==========================================
 # 1. APPLICATION SETTINGS
@@ -32,6 +33,23 @@ Table users:
 - age INTEGER
 - city TEXT
 """
+# UPSTASH REDIS CONNECTION
+redis_client = None
+
+try:
+    if (
+        os.getenv("UPSTASH_REDIS_REST_URL")
+        and os.getenv("UPSTASH_REDIS_REST_TOKEN")
+    ):
+        redis_client = Redis.from_env()
+        redis_client.ping()
+        print("UPSTASH REDIS: CONNECTED")
+    else:
+        print("UPSTASH REDIS: NOT CONFIGURED")
+
+except Exception as error:
+    redis_client = None
+    print("UPSTASH REDIS CONNECTION ERROR:", str(error))
 
 
 # ==========================================
@@ -512,7 +530,8 @@ def generate_sql_with_persistent_cache(
     schema_text
 ):
 
-    cached_sql = get_from_persistent_cache(
+    # 1. Check Upstash Redis first
+    cached_sql = get_from_redis_cache(
         question,
         schema_text
     )
@@ -521,9 +540,31 @@ def generate_sql_with_persistent_cache(
         return {
             "status": "APPROVED",
             "sql_query": cached_sql,
-            "message": "Retrieved from persistent cache"
+            "message": "Retrieved from Upstash Redis cache"
         }
 
+    # 2. Check SQLite cache as fallback
+    cached_sql = get_from_persistent_cache(
+        question,
+        schema_text
+    )
+
+    if cached_sql is not None:
+
+        # Warm Redis with the SQLite result
+        save_to_redis_cache(
+            question,
+            schema_text,
+            cached_sql
+        )
+
+        return {
+            "status": "APPROVED",
+            "sql_query": cached_sql,
+            "message": "Retrieved from SQLite cache"
+        }
+
+    # 3. Generate SQL using Gemini
     result = sql_chain.invoke({
         "schema": schema_text,
         "question": question
@@ -531,6 +572,7 @@ def generate_sql_with_persistent_cache(
 
     sql_query = result.sql_query
 
+    # 4. Validate generated SQL
     review = validate_query_and_create_record(
         sql_query,
         schema_text
@@ -543,7 +585,14 @@ def generate_sql_with_persistent_cache(
             "message": review["review_reason"]
         }
 
+    # 5. Save in both caches
     save_to_persistent_cache(
+        question,
+        schema_text,
+        sql_query
+    )
+
+    save_to_redis_cache(
         question,
         schema_text,
         sql_query
@@ -552,9 +601,99 @@ def generate_sql_with_persistent_cache(
     return {
         "status": "APPROVED",
         "sql_query": sql_query,
-        "message": "Generated and saved in persistent cache"
+        "message": "Generated and saved in Redis and SQLite caches"
     }
+# ==========================================
+# REDIS CACHE HELPERS
+# ==========================================
 
+def make_redis_cache_key(question, schema_text):
+    raw_key = (
+        f"{question.strip().lower()}::"
+        f"{schema_text.strip()}"
+    )
+
+    digest = hashlib.sha256(
+        raw_key.encode("utf-8")
+    ).hexdigest()
+
+    return f"querycraft:sql:{digest}"
+
+
+def get_from_redis_cache(question, schema_text):
+
+    if redis_client is None:
+        return None
+
+    try:
+        key = make_redis_cache_key(
+            question,
+            schema_text
+        )
+
+        cached_sql = redis_client.get(key)
+
+        if cached_sql is None:
+            print("REDIS CACHE: MISS")
+            return None
+
+        if isinstance(cached_sql, bytes):
+            cached_sql = cached_sql.decode("utf-8")
+
+        review = validate_query_and_create_record(
+            cached_sql,
+            schema_text
+        )
+
+        if review["status"] != "APPROVED":
+            redis_client.delete(key)
+            print("REDIS CACHE: INVALID ENTRY DELETED")
+            return None
+
+        print("REDIS CACHE: HIT")
+        return cached_sql
+
+    except Exception as error:
+        print("REDIS CACHE READ ERROR:", str(error))
+        return None
+
+
+def save_to_redis_cache(
+    question,
+    schema_text,
+    sql_query,
+    ttl=86400
+):
+
+    if redis_client is None:
+        return False
+
+    review = validate_query_and_create_record(
+        sql_query,
+        schema_text
+    )
+
+    if review["status"] != "APPROVED":
+        return False
+
+    try:
+        key = make_redis_cache_key(
+            question,
+            schema_text
+        )
+
+        redis_client.set(
+            key,
+            sql_query,
+            ex=ttl
+        )
+
+        print("REDIS CACHE: SAVED")
+        return True
+
+    except Exception as error:
+        print("REDIS CACHE WRITE ERROR:", str(error))
+        return False
 
 # ==========================================
 # 12. SAFE DATABASE EXECUTION
