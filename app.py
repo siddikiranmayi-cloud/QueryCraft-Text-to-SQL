@@ -580,8 +580,9 @@ def generate_sql_with_persistent_cache(
         "schema": schema_text,
         "question": question
     })
+    sql_query = result.sql_query
 
-    # 4. Validate generated SQL
+    # 5. Validate generated SQL
     review = validate_query_and_create_record(
         sql_query,
         schema_text
