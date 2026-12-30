@@ -986,10 +986,20 @@ def run_querycraft_v3(question, schema_text):
 # ==========================================
 # 17. GRADIO INTERFACE
 # ==========================================
-
+def redis_status():
+    url = os.getenv("UPSTASH_REDIS_REST_URL", "").strip().strip("\"'")
+    token = os.getenv("UPSTASH_REDIS_REST_TOKEN", "").strip().strip("\"'")
+    try:
+        client = Redis(url=url, token=token)
+        client.set("querycraft:test", "ok", ex=60)
+        return "Redis write test: OK"
+    except Exception as error:
+        message = str(error).replace(token, "***") if token else str(error)
+        return f"Redis write test FAILED: {message}"
 with gr.Blocks(title="QueryCraft") as demo:
 
     gr.Markdown("# QueryCraft")
+    gr.Markdown(redis_status)
     gr.Markdown(
         "### Intelligent Natural Language to SQL Generator"
     )
