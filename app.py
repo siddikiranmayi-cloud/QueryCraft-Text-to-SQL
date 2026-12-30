@@ -473,7 +473,6 @@ def save_to_persistent_cache(
     schema_text,
     sql_query
 ):
-
     review = validate_query_and_create_record(
         sql_query,
         schema_text
@@ -563,13 +562,24 @@ def generate_sql_with_persistent_cache(
             "message": "Retrieved from SQLite cache"
         }
 
-    # 3. Generate SQL using Gemini
-    result = sql_chain.invoke({
+    # 3. Check ambiguity only after both cache misses
+    ambiguity = ambiguity_chain.invoke({
         "schema": schema_text,
         "question": question
     })
 
-    sql_query = result.sql_query
+    if ambiguity.is_ambiguous:
+        return {
+            "status": "NEEDS_CLARIFICATION",
+            "sql_query": None,
+            "message": ambiguity.reason
+        }
+
+    # 4. Generate SQL using Gemini
+    result = sql_chain.invoke({
+        "schema": schema_text,
+        "question": question
+    })
 
     # 4. Validate generated SQL
     review = validate_query_and_create_record(
@@ -584,23 +594,33 @@ def generate_sql_with_persistent_cache(
             "message": review["review_reason"]
         }
 
+    
     # 5. Save in both caches
-    save_to_persistent_cache(
+    sqlite_saved = save_to_persistent_cache(
         question,
         schema_text,
         sql_query
     )
 
-    save_to_redis_cache(
+    redis_saved = save_to_redis_cache(
         question,
         schema_text,
         sql_query
     )
+
+    if sqlite_saved and redis_saved:
+        cache_message = "Generated and saved in Redis and SQLite caches"
+    elif sqlite_saved:
+        cache_message = "Generated and saved in SQLite cache; Redis save failed"
+    elif redis_saved:
+        cache_message = "Generated and saved in Redis cache; SQLite save failed"
+    else:
+        cache_message = "Generated SQL; saving to both caches failed"
 
     return {
         "status": "APPROVED",
         "sql_query": sql_query,
-        "message": "Generated and saved in Redis and SQLite caches"
+        "message": cache_message
     }
 # ==========================================
 # REDIS CACHE HELPERS
@@ -756,18 +776,6 @@ def querycraft_final_v4(
         return {
             "status": "REJECTED",
             "reason": intent["message"]
-        }
-
-    ambiguity = ambiguity_chain.invoke({
-        "schema": schema_text,
-        "question": question
-    })
-
-    if ambiguity.is_ambiguous:
-        return {
-            "status": "NEEDS_CLARIFICATION",
-            "missing_information": ambiguity.missing_information,
-            "reason": ambiguity.reason
         }
 
     result = generate_sql_with_persistent_cache(
