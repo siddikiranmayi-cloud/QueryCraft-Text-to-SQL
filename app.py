@@ -42,8 +42,7 @@ try:
         and os.getenv("UPSTASH_REDIS_REST_TOKEN")
     ):
         redis_client = Redis.from_env()
-        redis_client.ping()
-        print("UPSTASH REDIS: CONNECTED")
+        print("UPSTASH REDIS: CONFIGURED")
     else:
         print("UPSTASH REDIS: NOT CONFIGURED")
 
