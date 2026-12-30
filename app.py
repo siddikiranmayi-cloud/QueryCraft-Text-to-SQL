@@ -1,4 +1,3 @@
-
 import os
 import re
 import uuid
@@ -33,22 +32,23 @@ Table users:
 - age INTEGER
 - city TEXT
 """
+
 # UPSTASH REDIS CONNECTION
 redis_client = None
 
-try:
-    if (
-        os.getenv("UPSTASH_REDIS_REST_URL")
-        and os.getenv("UPSTASH_REDIS_REST_TOKEN")
-    ):
-        redis_client = Redis.from_env()
-        print("UPSTASH REDIS: CONFIGURED")
-    else:
-        print("UPSTASH REDIS: NOT CONFIGURED")
+redis_url = os.getenv("UPSTASH_REDIS_REST_URL", "").strip().strip("\"'")
+redis_token = os.getenv("UPSTASH_REDIS_REST_TOKEN", "").strip().strip("\"'")
 
-except Exception as error:
-    redis_client = None
-    print("UPSTASH REDIS CONNECTION ERROR:", str(error))
+if redis_url and redis_token:
+    try:
+        client = Redis(url=redis_url, token=redis_token)
+        client.ping()  # tests the token at startup
+        redis_client = client
+        print("UPSTASH REDIS: CONNECTED")
+    except Exception as error:
+        print("UPSTASH REDIS DISABLED:", str(error))
+else:
+    print("UPSTASH REDIS: NOT CONFIGURED")
 
 
 # ==========================================
@@ -364,6 +364,18 @@ def validate_schema(query, schema_text):
                 "message": f"Unknown tables: {list(unknown_tables)}"
             }
 
+        # Allow table aliases (users u) and column aliases (AS total)
+        table_aliases = {
+            table.alias.lower(): table.name.lower()
+            for table in parsed.find_all(exp.Table)
+            if table.alias
+        }
+
+        output_names = {
+            alias.alias.lower()
+            for alias in parsed.find_all(exp.Alias)
+        }
+
         for column in parsed.find_all(exp.Column):
 
             column_name = column.name.lower()
@@ -372,6 +384,7 @@ def validate_schema(query, schema_text):
                 continue
 
             table_name = column.table.lower()
+            table_name = table_aliases.get(table_name, table_name)
 
             if table_name:
                 if table_name not in schema_tables:
@@ -391,7 +404,7 @@ def validate_schema(query, schema_text):
                     *schema_tables.values()
                 )
 
-                if column_name not in available_columns:
+                if column_name not in available_columns | output_names:
                     return {
                         "valid": False,
                         "message": f"Unknown column: {column_name}"
@@ -595,8 +608,7 @@ def generate_sql_with_persistent_cache(
             "message": review["review_reason"]
         }
 
-    
-    # 5. Save in both caches
+    # 6. Save in both caches
     sqlite_saved = save_to_persistent_cache(
         question,
         schema_text,
@@ -623,6 +635,8 @@ def generate_sql_with_persistent_cache(
         "sql_query": sql_query,
         "message": cache_message
     }
+
+
 # ==========================================
 # REDIS CACHE HELPERS
 # ==========================================
@@ -710,10 +724,11 @@ def save_to_redis_cache(
 
         print("REDIS CACHE: SAVED")
         return True
-        
+
     except Exception as error:
         print("REDIS CACHE WRITE ERROR:", repr(error))
-        raise
+        return False
+
 
 # ==========================================
 # 12. SAFE DATABASE EXECUTION
@@ -1035,7 +1050,6 @@ with gr.Blocks(title="QueryCraft") as demo:
 
 
 if __name__ == "__main__":
-    import os
     port = int(os.environ.get("PORT", 7860))
     demo.launch(
         server_name="0.0.0.0",
