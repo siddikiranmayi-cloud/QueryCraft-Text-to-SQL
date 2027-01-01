@@ -15,7 +15,7 @@ from pydantic import BaseModel, Field
 from langchain.chat_models import init_chat_model
 from langchain_core.prompts import ChatPromptTemplate
 from langchain_core.runnables import RunnableBranch, RunnableLambda
-
+from langfuse import observe
 # ==========================================
 # 1. APPLICATION SETTINGS
 # ==========================================
@@ -921,7 +921,7 @@ def save_application_record(question, result):
 # ==========================================
 # 16. GRADIO CALLBACK
 # ==========================================
-
+@observe(name="QueryCraft-Request")
 def run_querycraft_v3(question, schema_text):
 
     if not question.strip() or not schema_text.strip():
