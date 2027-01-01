@@ -5,3 +5,4 @@ pydantic
 sqlglot
 gradio
 upstash-redis
+langfuse
