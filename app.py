@@ -989,6 +989,12 @@ def run_querycraft_v3(question, schema_text):
             "No query was executed.",
             None
         )
+    finally:
+        try:
+            langfuse.flush()
+            print("LANGFUSE: TRACES FLUSHED")
+        except Exception as flush_error:
+            print("LANGFUSE FLUSH ERROR:", str(flush_error))
 
 
 # ==========================================
