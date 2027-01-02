@@ -15,7 +15,15 @@ from pydantic import BaseModel, Field
 from langchain.chat_models import init_chat_model
 from langchain_core.prompts import ChatPromptTemplate
 from langchain_core.runnables import RunnableBranch, RunnableLambda
-from langfuse import observe
+from langfuse import observe, get_client
+# LANGFUSE OBSERVABILITY
+langfuse = get_client()
+
+try:
+    langfuse.auth_check()
+    print("LANGFUSE: CONNECTED")
+except Exception as error:
+    print("LANGFUSE CONNECTION ERROR:", str(error))
 # ==========================================
 # 1. APPLICATION SETTINGS
 # ==========================================
@@ -999,7 +1007,7 @@ def redis_status():
 with gr.Blocks(title="QueryCraft") as demo:
 
     gr.Markdown("# QueryCraft")
-    gr.Markdown(redis_status)
+    gr.Markdown(redis_status())
     gr.Markdown(
         "### Intelligent Natural Language to SQL Generator"
     )
